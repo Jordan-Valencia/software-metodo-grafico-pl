@@ -12,3 +12,6 @@ venv/
 .DS_Store
 Thumbs.db
 *.log
+# Docs y pruebas (entregables locales, no en repo)
+docs/
+tests/
