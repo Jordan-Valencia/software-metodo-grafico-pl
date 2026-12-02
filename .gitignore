@@ -15,3 +15,5 @@ Thumbs.db
 # Docs y pruebas (entregables locales, no en repo)
 docs/
 tests/
+
+README.md

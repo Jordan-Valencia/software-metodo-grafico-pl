@@ -353,12 +353,13 @@ class MetodoGraficoApp:
     # ------------------------------------------------------------------
     # Modelo / resolver
     # ------------------------------------------------------------------
-    def leer_modelo(self) -> ModeloPL | None:
+    def leer_modelo(self, silencioso=False) -> ModeloPL | None:
         try:
             c1 = float(self.c1_var.get().replace(",", "."))
             c2 = float(self.c2_var.get().replace(",", "."))
         except ValueError:
-            self._set_estado("error", "Coeficientes inválidos en la función objetivo.")
+            if not silencioso:
+                self._set_estado("error", "Coeficientes inválidos en la función objetivo.")
             return None
         restricciones = []
         for idx, item in enumerate(self.restricciones_rows, start=1):
@@ -367,7 +368,8 @@ class MetodoGraficoApp:
                 b = float(item["b"].get().replace(",", "."))
                 c = float(item["c"].get().replace(",", "."))
             except ValueError:
-                self._set_estado("error", f"La restricción {idx} tiene valores no numéricos.")
+                if not silencioso:
+                    self._set_estado("error", f"La restricción {idx} tiene valores no numéricos.")
                 return None
             restricciones.append(Restriccion(a, b, item["signo"].get(), c, nombre=f"R{idx}"))
         return ModeloPL(tipo=self.tipo_var.get(), c1=c1, c2=c2, restricciones=restricciones,
@@ -376,11 +378,11 @@ class MetodoGraficoApp:
     def _auto_resolver(self):
         if self._after_id:
             self.root.after_cancel(self._after_id)
-        self._after_id = self.root.after(280, lambda: self.resolver_modelo(animar=True))
+        self._after_id = self.root.after(450, lambda: self.resolver_modelo(animar=False, silencioso=True))
 
-    def resolver_modelo(self, animar=False):
+    def resolver_modelo(self, animar=False, silencioso=False):
         self._after_id = None
-        modelo = self.leer_modelo()
+        modelo = self.leer_modelo(silencioso=silencioso)
         if modelo is None:
             return
         self.resultado = resolver(modelo)
@@ -499,6 +501,14 @@ class MetodoGraficoApp:
         if self._pulse_after:
             self.root.after_cancel(self._pulse_after)
             self._pulse_after = None
+        # evitar redibujos idénticos
+        key = (modelo.tipo, modelo.c1, modelo.c2, modelo.x_ge_0, modelo.y_ge_0,
+               tuple((r.a,r.b,r.signo,r.c) for r in modelo.restricciones),
+               resultado.estado, resultado.valor_optimo,
+               tuple((fmt(ev.punto.x), fmt(ev.punto.y), fmt(ev.z)) for ev in resultado.optimos))
+        if getattr(self, "_last_draw_key", None) == key and not animar:
+            return
+        self._last_draw_key = key
 
         self.ax.clear()
         self.ax.set_facecolor("#fcfcff")
@@ -509,8 +519,8 @@ class MetodoGraficoApp:
             restricciones.append(Restriccion(0, 1, ">=", 0, "y >= 0"))
 
         x_max, y_max = self._limites(resultado, restricciones)
-        xs = np.linspace(-0.05 * x_max, x_max, 450)
-        ys = np.linspace(-0.05 * y_max, y_max, 450)
+        xs = np.linspace(-0.05 * x_max, x_max, 220)
+        ys = np.linspace(-0.05 * y_max, y_max, 220)
         X, Y = np.meshgrid(xs, ys)
 
         fact = None
@@ -565,32 +575,36 @@ class MetodoGraficoApp:
                 self.ax.contour(s["X"], s["Y"], s["fact"].astype(int), levels=[0.5], colors=["#16a34a"], linewidths=1.3)
             self.canvas_plot.draw_idle()
             s["phase"] = 1
-            self._anim_after = self.root.after(180, self._anim_step)
+            self._anim_after = self.root.after(80, self._anim_step)
             return
         if s["phase"] == 1:
             if s["line_i"] < len(s["lines"]):
                 rr, color, label, ls, lw = s["lines"][s["line_i"]]
                 self._dibujar_recta(rr, s["x_max"], s["y_max"], color, label, ls, lw)
-                self.ax.legend(loc="upper right", fontsize=7, framealpha=0.9)
                 self.canvas_plot.draw_idle()
                 s["line_i"] += 1
-                self._anim_after = self.root.after(140, self._anim_step)
+                self._anim_after = self.root.after(60, self._anim_step)
                 return
+            self.ax.legend(loc="upper right", fontsize=7, framealpha=0.9)
             s["phase"] = 2
-            self._anim_after = self.root.after(120, self._anim_step)
+            self._anim_after = self.root.after(50, self._anim_step)
             return
         if s["phase"] == 2:
-            if s["vert_i"] < len(r.evaluaciones):
+            # dibujar en lote para fluidez
+            batch = 0
+            while s["vert_i"] < len(r.evaluaciones) and batch < 3:
                 ev = r.evaluaciones[s["vert_i"]]
                 p = ev.punto
                 self.ax.plot(p.x, p.y, "o", color="#2563eb", markersize=5, zorder=4)
                 self.ax.annotate(f"({fmt(p.x)},{fmt(p.y)})", (p.x, p.y), textcoords="offset points", xytext=(4, 4), fontsize=7, color="#1e3a8a")
-                self.canvas_plot.draw_idle()
                 s["vert_i"] += 1
-                self._anim_after = self.root.after(120, self._anim_step)
+                batch += 1
+            self.canvas_plot.draw_idle()
+            if s["vert_i"] < len(r.evaluaciones):
+                self._anim_after = self.root.after(40, self._anim_step)
                 return
             s["phase"] = 3
-            self._anim_after = self.root.after(100, self._anim_step)
+            self._anim_after = self.root.after(30, self._anim_step)
             return
         if s["phase"] == 3:
             self._draw_optimos(r)
@@ -644,7 +658,7 @@ class MetodoGraficoApp:
                 return
         self._pulse_state += 1
         self.canvas_plot.draw_idle()
-        self._pulse_after = self.root.after(260, self._pulse_step)
+        self._pulse_after = self.root.after(350, self._pulse_step)
 
     def _dibujar_recta(self, r, x_max, y_max, color, label, linestyle="-", linewidth=1.7):
         a, b, c = r.a, r.b, r.c
